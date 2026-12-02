@@ -59,3 +59,23 @@ def As_from_logA(parameters: dict) -> None:
         overwritten (or added) in place with the derived value.
     """
     parameters["As"] = np.exp(parameters["logA"]) * 1e-10
+
+
+# Coefficients of the SPV3 polynomial b(z) = sum_i c_i z^i used by the Q1
+# CMB lensing analyses (eQ1like's "global" bias type).
+SPV3_BIAS_COEFFS = (0.8307, 1.1905, -0.9283, 0.4233)
+
+
+def b1_photo_poly_from_b_g(parameters: dict) -> None:
+    r"""Polynomial galaxy bias $b(z) = b_g \sum_i c_i z^i$, a global
+    amplitude $b_g$ times the SPV3 polynomial (`SPV3_BIAS_COEFFS`), as in
+    eQ1like's ``bias_type: global``.
+
+    Parameters
+    ----------
+    parameters: dict
+        Parameter dictionary containing ``b_g``; ``b1_photo_poly0`` to
+        ``b1_photo_poly3`` are overwritten (or added) in place.
+    """
+    for i, coefficient in enumerate(SPV3_BIAS_COEFFS):
+        parameters[f"b1_photo_poly{i}"] = parameters["b_g"] * coefficient

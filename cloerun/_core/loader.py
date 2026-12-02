@@ -16,11 +16,16 @@ PROBES: dict[str, str] = {
     "GGL": "cloerun._core.probes.photo_cls",
     "2x2pt": "cloerun._core.probes.photo_cls",
     "3x2pt": "cloerun._core.probes.photo_cls",
+    "CMBLxGC": "cloerun._core.probes.cmbl_cross",
 }
 
 # Probes whose config uses the photometric `data` layout (n(z), angular power
 # spectra, ...) instead of the spectroscopic one (redshifts, multipoles, ...).
 PHOTO_PROBES = frozenset({"WL", "GCph", "GGL", "2x2pt", "3x2pt"})
+
+# CMB lensing cross-correlation probes, whose `data` section names a loader
+# function that builds the cloelike data dictionary.
+CMBL_PROBES = frozenset({"CMBLxGC"})
 
 SAMPLERS: dict[str, str] = {
     "nautilus": "cloerun._core.samplers.nautilus_runner",
@@ -49,6 +54,9 @@ DERIVED_PARAMETERS: dict[str, dict[str, Any]] = {
     },
     "As_from_logA": {
         "path": "cloerun._core.derived_parameters:As_from_logA", "trigger": "logA",
+    },
+    "b1_photo_poly_from_b_g": {
+        "path": "cloerun._core.derived_parameters:b1_photo_poly_from_b_g", "trigger": "b_g",
     },
 }
 
