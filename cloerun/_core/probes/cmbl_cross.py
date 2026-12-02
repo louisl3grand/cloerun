@@ -1,23 +1,40 @@
 """Wrapper for the cross-correlations of Euclid photometric probes with CMB lensing
-of `cloelike`."""
+of `cloelike`.
+
+The data are read either from the photometric layout (``data.cells``,
+``data.nz_positions``, ...; see `PhotoDataConfig`), or, when the config's
+``data`` section names a ``loader`` function (`CMBLDataConfig`), from the
+dictionary that function returns. The loader is called as
+``loader(file, **data.loader_kwargs)``, plus ``z_arr=`` the ``data.z_grid``
+grid if given, and must return the dictionary cloelike reads: ``cells``
+(keyed e.g. ``("CMBL", "POS", 1, i)``), ``ells``, ``z_arr``, ``dndz_pos``
+and/or ``dndz_she``, ``cov`` and, for ``mode: coupled``, ``mixmat``. Any
+data-side correction, such as the kappa Monte-Carlo transfer function, is
+applied by the loader. This is how the Euclid Q1 pickles are read, with
+``cloe_bridge.q1_to_cloelike:load_cmblxgc_data`` from q1_cmbx.
+"""
 
 from __future__ import annotations
 
+import sys
 from typing import Any
 
 import numpy as np
 import euclidlib as el
 
 from cloelike.EuclidLikelihood_CMBLensingCross import (
-    EuclidLikelihood_CMBLxGC,
+    EuclidLikelihood_CMBLxGCph,
     EuclidLikelihood_CMBLxWL,
     EuclidLikelihood_CMBLx,
+    EuclidLikelihood_GCph_CMBLxGCph,
+    EuclidLikelihood_WL_CMBLxWL,
     EuclidLikelihood_5x2pt,
 )
 
-from cloerun._core.config import RunConfig, CMBL_BLOCKS
+from cloerun._core.config import CMBLDataConfig, RunConfig, CMBL_BLOCKS
 from cloerun._core.loader import (
     load_background,
+    load_from_path,
     load_nonlinear_perturbations,
     load_perturbations,
 )
@@ -26,13 +43,16 @@ from cloerun._core.probes.photo_cls import (
     _build_settings, _load_covariance, _load_nz, binning_ells,
     derived_outputs, loglike, obs_labels, parameter_names,
     set_data_vector_masked, theory_spectra, tracked_packages,
-    use_noise_free_mock, vector_parameter_names, write_spectra,
+    use_noise_free_mock, vector_parameter_names,
 )
+from cloerun._core.probes.photo_cls import write_spectra as _write_fits_spectra
 
 _LIKELIHOODS = {
     "CMBLxWL": EuclidLikelihood_CMBLxWL,
-    "CMBLxGC": EuclidLikelihood_CMBLxGC,
+    "CMBLxGC": EuclidLikelihood_CMBLxGCph,
     "CMBLx": EuclidLikelihood_CMBLx,
+    "GCph_CMBLxGC": EuclidLikelihood_GCph_CMBLxGCph,
+    "WL_CMBLxWL": EuclidLikelihood_WL_CMBLxWL,
     "5x2pt": EuclidLikelihood_5x2pt,
 }
 
@@ -40,6 +60,8 @@ _BLOCKS = {
     "CMBLxWL": ("CMBLxWL",),
     "CMBLxGC": ("CMBLxGC",),
     "CMBLx": ("CMBLxWL", "CMBLxGC"),
+    "GCph_CMBLxGC": ("CMBLxGC", "GCph"),
+    "WL_CMBLxWL": ("CMBLxWL", "WL"),
     "5x2pt": ("CMBLxWL", "CMBLxGC", "WL", "GGL", "GCph"),
 }
 
@@ -191,6 +213,54 @@ def _select_covariance(
     indices = np.concatenate(indices)
     return covariance[np.ix_(indices, indices)]
 
+def _load_data(cfg: RunConfig) -> dict[str, Any]:
+    """Call the configured ``data.loader`` and check what it returns.
+
+    Parameters
+    ----------
+    cfg: RunConfig
+        The run's parsed configuration, with a `CMBLDataConfig` data section.
+
+    Returns
+    -------
+    data: dict[str, Any]
+        The data dictionary passed to the cloelike likelihood.
+    """
+    data_cfg = cfg.data
+    for path in data_cfg.pythonpath:
+        if path not in sys.path:
+            sys.path.insert(0, path)
+    loader = load_from_path(data_cfg.loader)
+    kind = cfg.probe["kind"]
+    mode = cfg.probe.get("mode", "decoupled")
+    kwargs = dict(data_cfg.loader_kwargs)
+    if data_cfg.z_grid is not None:
+        grid = data_cfg.z_grid
+        kwargs["z_arr"] = np.linspace(grid["min"], grid["max"], int(grid["num"]))
+    data = dict(loader(data_cfg.file, **kwargs))
+
+    required = ["cells", "ells", "z_arr"]
+    if any("POS" in CMBL_BLOCKS[block] for block in _BLOCKS[kind]):
+        required.append("dndz_pos")
+    if any("SHE" in CMBL_BLOCKS[block] for block in _BLOCKS[kind]):
+        required.append("dndz_she")
+    if mode == "coupled":
+        required.append("mixmat")
+    if cfg.scale_cuts:
+        required.append("cov")
+    missing = [key for key in required if data.get(key) is None]
+    if missing:
+        raise ValueError(f"Data loader '{data_cfg.loader}' returned no {missing}")
+    if mode != "coupled":
+        data.pop("mixmat", None)
+
+    n_pos = np.shape(data["dndz_pos"])[0] if "dndz_pos" in data else 0
+    n_she = np.shape(data["dndz_she"])[0] if "dndz_she" in data else 0
+    absent = [key for key in _data_keys(kind, n_pos, n_she) if key not in data["cells"]]
+    if absent:
+        raise ValueError(f"Data loader '{data_cfg.loader}' returned no spectra {absent}")
+    return data
+
 def build_likelihood(cfg: RunConfig):
     """Build the photometric likelihood instance for this run.
 
@@ -208,6 +278,10 @@ def build_likelihood(cfg: RunConfig):
     kind = cfg.probe["kind"]
     data_cfg = cfg.data
     mode = cfg.probe.get("mode", "decoupled")
+    if isinstance(data_cfg, CMBLDataConfig):
+        data = _load_data(cfg)
+        scale_cuts = _build_scale_cuts(cfg, data["cells"]) if cfg.scale_cuts else None
+        return _instantiate(cfg, data, scale_cuts)
     uses_pos = any("POS" in CMBL_BLOCKS[block] for block in _BLOCKS[kind])
     uses_she = any("SHE" in CMBL_BLOCKS[block] for block in _BLOCKS[kind])
 
@@ -243,8 +317,26 @@ def build_likelihood(cfg: RunConfig):
             raise ValueError("'data.mixing' is required for 'probe.mode: coupled'")
         data["mixmat"] = el.le3.pk_wl.mixing_matrices(data_cfg.mixing)
 
+    return _instantiate(cfg, data, scale_cuts)
+
+def _instantiate(cfg: RunConfig, data: dict[str, Any], scale_cuts: dict | None):
+    """Build the cloelike likelihood of the probe from its data dictionary.
+
+    Parameters
+    ----------
+    cfg: RunConfig
+        The run's parsed configuration.
+    data: dict[str, Any]
+        The data dictionary cloelike reads.
+    scale_cuts: dict or None
+        Output of `_build_scale_cuts`, or ``None`` in the sdv mode.
+
+    Returns
+    -------
+    likelihood
+    """
     background_name = cfg.probe["background"]
-    return _LIKELIHOODS[kind](
+    return _LIKELIHOODS[cfg.probe["kind"]](
         data=data,
         settings=_build_settings(cfg, scale_cuts),
         Background=load_background(background_name),
@@ -254,5 +346,23 @@ def build_likelihood(cfg: RunConfig):
         NonLinPerturbations=load_nonlinear_perturbations(
             cfg.probe["nonlinear_perturbations"], cfg.probe.get("baryon_boost")
         ),
-        mode=mode,
+        mode=cfg.probe.get("mode", "decoupled"),
     )
+
+def write_spectra(path: str, spectra: dict) -> None:
+    """Write spectra returned by `theory_spectra`: to a FITS file readable as
+    ``data.cells`` (see `photo_cls.write_spectra`), or, for the plain arrays
+    of a ``data.loader`` run, to a ``.npz`` file with one array per spectrum,
+    named as ``"CMBL-POS-1-2"``.
+
+    Parameters
+    ----------
+    path: str
+        Output file.
+    spectra: dict
+        Output of `theory_spectra`.
+    """
+    if all(isinstance(value, np.ndarray) for value in spectra.values()):
+        np.savez(path, **{"-".join(map(str, key)): value for key, value in spectra.items()})
+    else:
+        _write_fits_spectra(path, spectra)

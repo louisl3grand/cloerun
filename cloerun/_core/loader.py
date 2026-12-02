@@ -19,12 +19,16 @@ PROBES: dict[str, str] = {
     "CMBLxWL": "cloerun._core.probes.cmbl_cross",
     "CMBLxGC": "cloerun._core.probes.cmbl_cross",
     "CMBLx": "cloerun._core.probes.cmbl_cross",
+    "GCph_CMBLxGC": "cloerun._core.probes.cmbl_cross",
+    "WL_CMBLxWL": "cloerun._core.probes.cmbl_cross",
     "5x2pt": "cloerun._core.probes.cmbl_cross",
 }
 
 # Probes whose config uses the photometric `data` layout (n(z), angular power
 # spectra, ...) instead of the spectroscopic one (redshifts, multipoles, ...).
-CMBL_PROBES = frozenset({"CMBLxWL", "CMBLxGC", "CMBLx", "5x2pt"})
+CMBL_PROBES = frozenset(
+    {"CMBLxWL", "CMBLxGC", "CMBLx", "GCph_CMBLxGC", "WL_CMBLxWL", "5x2pt"}
+)
 PHOTO_PROBES = frozenset({"WL", "GCph", "GGL", "2x2pt", "3x2pt"}) | CMBL_PROBES
 
 SAMPLERS: dict[str, str] = {
@@ -54,6 +58,9 @@ DERIVED_PARAMETERS: dict[str, dict[str, Any]] = {
     },
     "As_from_logA": {
         "path": "cloerun._core.derived_parameters:As_from_logA", "trigger": "logA",
+    },
+    "b1_photo_poly_from_b_g": {
+        "path": "cloerun._core.derived_parameters:b1_photo_poly_from_b_g", "trigger": "b_g",
     },
 }
 

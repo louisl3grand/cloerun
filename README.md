@@ -27,6 +27,12 @@ Currently supported:
 - **Photometric probes** (angular power spectra,
   `cloelike.EuclidLikelihood_photo_Cls`): `WL` (cosmic shear), `GCph`, `GGL`,
   `2x2pt` (GGL + GCph) and `3x2pt`.
+- **CMB lensing cross-correlation probes**
+  (`cloelike.EuclidLikelihood_CMBLensingCross`): `CMBLxWL`, `CMBLxGC`,
+  `CMBLx`, `GCph_CMBLxGC`, `WL_CMBLxWL` and `5x2pt`. The data are read in the
+  photometric layout (`examples/cmbl_cross.yaml`), or built by a loader
+  function named in `data.loader`, e.g. for the Euclid Q1 pickles
+  (`examples/cmblxgc_q1_nautilus.yaml`).
 - **Spectroscopic probes**: `GCspectro_Pls` (power spectrum multipoles),
   `GCspectro_BAO` (BAO alphas) and `GCspectro_Pls_BAO` (both).
 - **Sampler**: [`nautilus`](https://nautilus-sampler.readthedocs.io/).

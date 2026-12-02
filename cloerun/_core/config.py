@@ -100,6 +100,8 @@ _BLOCKS = {
     "CMBLxWL": ("CMBLxWL",),
     "CMBLxGC": ("CMBLxGC",),
     "CMBLx": ("CMBLxWL", "CMBLxGC"),
+    "GCph_CMBLxGC": ("CMBLxGC", "GCph"),
+    "WL_CMBLxWL": ("CMBLxWL", "WL"),
     "5x2pt": ("CMBLxWL", "CMBLxGC", "WL", "GGL", "GCph"),
 }
 
@@ -478,6 +480,77 @@ class PhotoDataConfig:
 
 
 @dataclass
+class CMBLDataConfig:
+    """Container for the data setup of the CMB lensing cross-correlation
+    probes when the data dictionary is built by an external loader function
+    (``data.loader``), e.g. to read the Euclid Q1 pickles. Without
+    ``data.loader`` these probes use the `PhotoDataConfig` layout.
+
+    Attributes
+    ----------
+    loader: str
+        Path of the function building the cloelike data dictionary, as
+        ``"module:function"``, called as ``loader(file, **loader_kwargs)``;
+        see `cloerun._core.probes.cmbl_cross`.
+    file: str
+        Path of the data file passed to the loader.
+    loader_kwargs: dict[str, Any]
+        Extra keyword arguments of the loader, e.g. the covariance to read or
+        whether to apply the kappa transfer function.
+    pythonpath: list[str]
+        Directories added to ``sys.path`` before importing the loader.
+    z_grid: dict[str, float] or None
+        ``min``, ``max`` and ``num`` of a uniform redshift grid, passed to the
+        loader as ``z_arr`` (the grid of the theory calculation; CAMB takes at
+        most 255 redshifts). ``None`` leaves the grid to the loader.
+    noise_free_mock: bool
+        Whether to replace the data vector with the theory at
+        ``fixed_parameters``.
+    """
+
+    loader: str
+    file: str
+    loader_kwargs: dict[str, Any] = field(default_factory=dict)
+    pythonpath: list[str] = field(default_factory=list)
+    z_grid: Optional[dict[str, float]] = None
+    noise_free_mock: bool = False
+
+    @classmethod
+    def from_dict(cls, data: dict, config_dir: Path) -> CMBLDataConfig:
+        """Build a `CMBLDataConfig` object from the raw ``data`` section of a
+        config yaml file.
+
+        Parameters
+        ----------
+        data: dict
+            The ``data`` section parsed from a config yaml file.
+        config_dir: Path
+            Directory the config file lives in. ``file``, ``pythonpath`` and
+            ``base_directory`` are relative to it (``file`` to
+            ``base_directory``).
+
+        Returns
+        -------
+        data_config: CMBLDataConfig
+        """
+        missing = [key for key in ("loader", "file") if key not in data]
+        if missing:
+            raise ValueError(f"'data' section is missing required key(s) {missing}")
+        base_directory = config_dir / data.get("base_directory", ".")
+        pythonpath = data.get("pythonpath", [])
+        if isinstance(pythonpath, str):
+            pythonpath = [pythonpath]
+        return cls(
+            loader=data["loader"],
+            file=str(base_directory / data["file"]),
+            loader_kwargs=dict(data.get("loader_kwargs", {})),
+            pythonpath=[str((config_dir / path).resolve()) for path in pythonpath],
+            z_grid=dict(data["z_grid"]) if "z_grid" in data else None,
+            noise_free_mock=bool(data.get("noise_free_mock", False)),
+        )
+
+
+@dataclass
 class RunConfig:
     """Container for full setup, including kind of probe, data,
        scale cuts, priors, sampler, and output settings.
@@ -486,9 +559,10 @@ class RunConfig:
     ----------
     probe: dict[str, Any]
         The raw ``probe`` section of the config yaml file.
-    data: DataConfig or PhotoDataConfig
+    data: DataConfig, PhotoDataConfig or CMBLDataConfig
         The resolved ``data`` section of the config yaml file, in the
-        spectroscopic or photometric layout depending on ``probe.kind``.
+        spectroscopic or photometric layout depending on ``probe.kind``, or
+        the loader layout for a CMB lensing probe with ``data.loader``.
     scale_cuts: dict[str, Any]
         The ``scale_cuts`` section of the config yaml file: re-keyed from
         redshift value to redshift label for the spectroscopic probes, or
@@ -525,7 +599,7 @@ class RunConfig:
     """
 
     probe: dict[str, Any]
-    data: DataConfig | PhotoDataConfig
+    data: DataConfig | PhotoDataConfig | CMBLDataConfig
     scale_cuts: dict[str, Any]
     sampled_parameters: dict[str, Any]
     fixed_parameters: dict[str, Any]
@@ -615,7 +689,10 @@ class RunConfig:
 
         fiducial_parameters = raw.get("fiducial_parameters", {})
         if raw["probe"]["kind"] in PHOTO_PROBES:
-            data = PhotoDataConfig.from_dict(raw["data"], config_dir=config_dir, sdv=sdv)
+            if raw["probe"]["kind"] in CMBL_PROBES and "loader" in raw["data"]:
+                data = CMBLDataConfig.from_dict(raw["data"], config_dir=config_dir)
+            else:
+                data = PhotoDataConfig.from_dict(raw["data"], config_dir=config_dir, sdv=sdv)
             _check_photo_sampled_parameters(raw["sampled_parameters"])
             sampled_parameters = raw["sampled_parameters"]
             if "scale_cuts" in raw:

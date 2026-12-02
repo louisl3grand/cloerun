@@ -1,0 +1,99 @@
+# Example of config yaml file for a CMB lensing x photometric galaxy clustering
+# (CMBLxGC) run on Euclid Q1 data, sampled with nautilus. Same setup as the
+# EDFS field of q1_cmbx/cobaya/baseline_cross_only.yaml: kappa x g_i only,
+# 3 tomographic bins, ACT baseline lensing, SPV3 bias b(z) scaled by a global
+# amplitude b_g, Takahashi halofit (as CCL in eQ1like).
+#
+# Needs cloelib from feature/cmb-lensing-pseudo-cl and cloelike from
+# 175-cmb-lensing-likelihoods, and a q1_cmbx checkout next to cloerun.
+
+output:
+  directory: chains
+  name:      cmblxgc_q1_edfs_actbaseline
+
+probe:
+  # CMB lensing cross-correlation probe.
+  # Available options:
+  # - CMBLxGC (kappa x g_i)
+  kind:       CMBLxGC
+  background: CAMB
+  linear_perturbations:    CAMB
+  nonlinear_perturbations: CAMB
+  baryon_boost: null
+  # The Q1 bandpowers are convolved with their bandpower windows (coupled),
+  # which the data loader returns as mixing matrices.
+  mode: coupled
+  settings:
+    # Polynomial bias, set from b_g by the b1_photo_poly_from_b_g relation.
+    galaxy_bias_model: poly
+    include_rsd:       false
+    # No baryonic feedback parameter for CAMB's nonlinear model.
+    nonlinear_param_keys: []
+    # Halofit version matching CCL's default in eQ1like.
+    nonlinear_kwargs: {nonlinear_model: takahashi}
+
+data:
+  # Function building the cloelike data dictionary, called as
+  # loader(file, **loader_kwargs). With do_kappa_tf it applies the kappa
+  # Monte-Carlo transfer function to the data and the covariance, as eQ1like
+  # does (the transfer-function file is inferred from the pickle name).
+  loader:     cloe_bridge.q1_to_cloelike:load_cmblxgc_data
+  # Directories added to sys.path to import the loader, relative to this file.
+  pythonpath: ../../q1_cmbx
+  # Data file, relative to base_directory (itself relative to this file).
+  base_directory: ../../q1_cmbx/outputs/cls
+  file: cls_edfs_3bin_actbaseline_ntcutsJan25pgal0.90_PHZ_MODE_1_sysdeproj_common_mask_False.pkl
+  # Passed as they are to the loader, which never trims the bandpowers: the
+  # multipole range is set by scale_cuts below.
+  loader_kwargs:
+    # Covariance to read: cov_all_theory or cov_all (the _pnlrescaled
+    # pickles only have cov_all).
+    cov_key:     cov_all_theory
+    do_kappa_tf: true
+  # Redshift grid of the n(z) and of the theory, passed to the loader as
+  # z_arr. CAMB takes at most 255 redshifts, fewer than the native Q1 grid.
+  z_grid: {min: 0.01, max: 3.0, num: 250}
+  noise_free_mock: false
+
+# Multipole range of each block, as in baseline_cross_only.yaml. Single
+# spectra can be given their own range under overrides, e.g. CMBL-POS-1-2.
+scale_cuts:
+  CMBLxGC: [100, 1500]
+
+fixed_parameters:
+  # Planck 2018 fiducial of eQ1like (eQ1like/defaults.py).
+  H0:         67.66
+  Omega_cdm0: 0.2606667599
+  Omega_b0:   0.04897468162
+  ns:         0.9665
+  As:         2.105e-9
+  w0:         -1.0
+  wa:         0.0
+  Omega_k0:   0.0
+  mnu:        0.06
+  N_mnu:      1
+  gamma_MG:   0.545
+  alpha_s:    0.0
+  # b(z) = b_g * SPV3 polynomial: the b1_photo_poly_from_b_g relation, enabled
+  # automatically by b_g, sets b1_photo_poly0..3 from it.
+  b_g: 1.0
+  magnification_bias_{i}: 0.0
+  dz_pos_{i}:             0.0
+  width_pos_{i}:          1.0
+
+sampled_parameters:
+  b_g: {dist: flat, min: 0.1, max: 3.0}
+  # Uncomment to also fit the amplitude of fluctuations.
+  # logA: {dist: flat, min: 2.5, max: 3.5}
+
+# eQ1like's starting point for b_g, used by `cloerun chain --test`.
+fiducial_parameters:
+  b_g: 1.0
+
+derived_outputs: [sigma8_0, S8]
+
+sampler:
+  kind: nautilus
+  settings:
+    n_live: 1000
+    filepath: checkpoint_cmblxgc_q1.hdf5
